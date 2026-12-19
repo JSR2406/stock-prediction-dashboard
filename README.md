@@ -301,3 +301,17 @@ This project is licensed under the MIT License - see [LICENSE](LICENSE) for deta
 ⭐ Star this repo if you find it helpful!
 
 </div>
+
+## Engineering review
+
+| Implementation area | Code or documentation |
+| --- | --- |
+| Market data and inference API | [`backend`](backend) |
+| Experimental forecasting modules | [`ml-models`](ml-models) |
+| Financial tool integration | [`financial-mcp`](financial-mcp) |
+| Dashboard | [`frontend`](frontend) |
+| Data source notes | [`FINANCIAL_DATA.md`](FINANCIAL_DATA.md) |
+
+Review time-series split methodology and data availability before comparing forecasts. Experimental predictions are not investment advice or guaranteed returns.
+
+For code review, open a scoped [issue](https://github.com/JSR2406/stock-prediction-dashboard/issues) or [pull request](https://github.com/JSR2406/stock-prediction-dashboard/pulls) with a reproducible case and the relevant verification result.
