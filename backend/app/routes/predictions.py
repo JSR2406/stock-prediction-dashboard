@@ -30,15 +30,15 @@ async def get_prediction(
     exchange: str = Query(default="NSE", description="Exchange: NSE or BSE")
 ):
     """
-    Get next-day prediction for a stock using real market data.
+    Get a one-observed-bar educational stock projection from completed history.
     
     - **symbol**: Stock symbol (e.g., RELIANCE, TCS, INFY)
     - **exchange**: NSE or BSE (default: NSE)
     
-    Returns predicted price based on technical analysis of real historical data.
+    Returns a deterministic projection and historical comparison with a last-close baseline.
     """
     symbol = symbol.upper()
-    cache_key = f"prediction:daily:{symbol}:{exchange}"
+    cache_key = f"prediction:v2:daily:{symbol}:{exchange}"
     cached_data = await cache_manager.get(cache_key)
     
     if cached_data:
@@ -51,8 +51,8 @@ async def get_prediction(
         
         if result is None:
             raise HTTPException(
-                status_code=404, 
-                detail=f"Could not fetch data for {symbol}. Please check the symbol."
+                status_code=503,
+                detail={"code": "HISTORY_UNAVAILABLE", "message": "Insufficient valid completed observations for a stock projection."}
             )
         
         response = {"success": True, "data": result}
@@ -79,10 +79,10 @@ async def get_weekly_prediction(
     - **symbol**: Stock symbol
     - **exchange**: NSE or BSE
     
-    Returns daily predictions for the next 7 trading days.
+    Returns 7 observed-bar projections; these do not specify exchange session dates.
     """
     symbol = symbol.upper()
-    cache_key = f"prediction:weekly:{symbol}:{exchange}"
+    cache_key = f"prediction:v2:weekly:{symbol}:{exchange}"
     cached_data = await cache_manager.get(cache_key)
     
     if cached_data:
@@ -95,8 +95,8 @@ async def get_weekly_prediction(
         
         if result is None:
             raise HTTPException(
-                status_code=404, 
-                detail=f"Could not fetch data for {symbol}"
+                status_code=503,
+                detail={"code": "HISTORY_UNAVAILABLE", "message": "Insufficient valid completed observations for a stock projection."}
             )
         
         response = {"success": True, "data": result}
@@ -135,7 +135,8 @@ async def get_batch_predictions(
                 results.append({
                     "symbol": symbol.upper(),
                     "status": "error",
-                    "message": f"No data available for {symbol}"
+                    "code": "HISTORY_UNAVAILABLE",
+                    "message": f"No valid historical data available for {symbol}"
                 })
         except Exception as e:
             results.append({
@@ -324,14 +325,14 @@ async def get_models_status(request: Request):
     return {
         "success": True,
         "data": {
-            "prediction_engine": "real-data-technical-analysis",
+            "prediction_engine": "historical-stock-projection-v2; legacy experimental crypto/commodity",
             "version": "1.0.0",
             "data_source": "yahoo_finance",
             "capabilities": {
                 "stocks": {
                     "exchanges": ["NSE", "BSE"],
-                    "prediction_horizon": ["1-day", "7-day"],
-                    "features": ["technical_indicators", "price_forecast", "trend_analysis"]
+                    "prediction_horizon": ["1-observed-bar", "7-observed-bars"],
+                    "features": ["historical_projection", "walk_forward_mae", "last_close_baseline", "empirical_error_range", "source_age"]
                 },
                 "crypto": {
                     "supported": ["bitcoin", "ethereum", "solana", "cardano", "ripple", "dogecoin", "avalanche", "polkadot", "chainlink", "binancecoin"],
@@ -365,31 +366,11 @@ async def get_prediction_accuracy(request: Request, symbol: str):
     """Get prediction methodology information for a symbol."""
     symbol = symbol.upper()
     
-    return {
-        "success": True,
-        "data": {
-            "symbol": symbol,
-            "methodology": "Technical Analysis",
-            "indicators_used": [
-                {"name": "RSI", "weight": 0.20, "description": "Relative Strength Index for overbought/oversold signals"},
-                {"name": "MACD", "weight": 0.15, "description": "Moving Average Convergence Divergence for trend"},
-                {"name": "Bollinger Bands", "weight": 0.15, "description": "Price volatility and reversal signals"},
-                {"name": "Moving Averages", "weight": 0.15, "description": "SMA/EMA crossovers for trend direction"},
-                {"name": "Momentum", "weight": 0.20, "description": "Price momentum over 5-10 days"},
-                {"name": "Volume", "weight": 0.15, "description": "Volume confirmation of price moves"}
-            ],
-            "confidence_factors": [
-                "Low volatility increases confidence",
-                "Aligned indicators increase confidence",
-                "Strong MACD signals increase confidence",
-                "RSI extremes (< 30 or > 70) increase confidence"
-            ],
-            "limitations": [
-                "Predictions are based on historical patterns",
-                "Cannot predict black swan events",
-                "Market sentiment not fully captured",
-                "Longer horizons have lower accuracy"
-            ],
-            "note": "For best results, use with other analysis methods"
-        }
-    }
+    result = await real_data_predictor.predict_weekly(symbol)
+    if result is None:
+        raise HTTPException(status_code=503, detail={"code": "HISTORY_UNAVAILABLE", "message": "No valid historical data for evaluation"})
+    return {"success": True, "data": {
+        "symbol": symbol, "source_as_of": result["source_as_of"],
+        "validation": result["validation"], "interval_method": result["interval_method"],
+        "disclaimer": result["disclaimer"]
+    }}

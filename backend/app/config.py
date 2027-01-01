@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     app_name: str = Field(default="Stock Prediction Dashboard API", description="Application name")
     app_version: str = Field(default="1.0.0", description="Application version")
     debug: bool = Field(default=False, description="Debug mode flag")
-    environment: str = Field(default="development", description="Environment: development, staging, production")
+    environment: str = Field(default="development", description="Environment: development, testing, staging, production")
     
     # Server Settings
     host: str = Field(default="0.0.0.0", description="Server host")
@@ -72,7 +72,7 @@ class Settings(BaseSettings):
     @classmethod
     def validate_environment(cls, v: str) -> str:
         """Validate environment value."""
-        allowed = {"development", "staging", "production"}
+        allowed = {"development", "testing", "staging", "production"}
         if v.lower() not in allowed:
             raise ValueError(f"Environment must be one of: {allowed}")
         return v.lower()
