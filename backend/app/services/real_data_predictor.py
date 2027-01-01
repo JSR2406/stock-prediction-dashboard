@@ -1,40 +1,21 @@
 import os
-import sys
-import json
 import asyncio
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any, Tuple
 import numpy as np
 import pandas as pd
 import yfinance as yf
 
-# Add project root and ml-models to path for integration
-project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-sys.path.insert(0, project_root)
-sys.path.insert(0, os.path.join(project_root, 'ml-models'))
-
-# Custom TensorFlow path
-custom_tf_path = r"C:\Users\Janmejay Singh\tf"
-if os.path.exists(custom_tf_path) and custom_tf_path not in sys.path:
-    sys.path.append(custom_tf_path)
-
 from app.config import settings
 from app.utils.logging import logger
-from app.utils.market_utils import get_next_trading_day
+from app.stock_forecast import forecast_stock
+from zoneinfo import ZoneInfo
 
-# Try to import EnsemblePredictor
-try:
-    from ensemble_model import EnsemblePredictor
-    ENSEMBLE_AVAILABLE = True
-except ImportError:
-    ENSEMBLE_AVAILABLE = False
-    logger.warning("ensemble_model_not_found", message="Falling back to pure technical analysis")
-
+project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 class RealDataPredictor:
     """
-    Stock prediction service using real market data and ML models.
-    Combines technical analysis with ensemble ML predictions.
+    Educational historical stock projection and legacy technical scenarios for other assets.
     """
     
     def __init__(self, model_base_path: Optional[str] = None):
@@ -55,23 +36,6 @@ class RealDataPredictor:
         self._cache_ttl = 300  # 5 minutes
         self._tf_available = False
         
-        # Initialize Ensemble Predictor if available
-        self.ensemble = None
-        if ENSEMBLE_AVAILABLE:
-            try:
-                self.ensemble = EnsemblePredictor(models_dir=self.model_base_path)
-                logger.info("ensemble_predictor_initialized", path=self.model_base_path)
-            except Exception as e:
-                logger.error("ensemble_init_error", error=str(e))
-        
-        # Check TensorFlow availability for technical info
-        try:
-            import tensorflow
-            self._tf_available = True
-            logger.info("tensorflow_available", version=tensorflow.__version__)
-        except ImportError:
-            logger.warning("tensorflow_not_installed", message="Deep learning models will be skipped")
-    
     def _get_yf_symbol(self, symbol: str, exchange: str = "NSE") -> str:
         """Convert symbol to Yahoo Finance format."""
         symbol = symbol.upper().strip()
@@ -104,7 +68,7 @@ class RealDataPredictor:
         try:
             loop = asyncio.get_event_loop()
             ticker = await loop.run_in_executor(None, lambda: yf.Ticker(yf_symbol))
-            df = await loop.run_in_executor(None, lambda: ticker.history(period=period))
+            df = await loop.run_in_executor(None, lambda: ticker.history(period=period, auto_adjust=True))
             
             if not df.empty:
                 self._data_cache[cache_key] = (df, datetime.now())
@@ -242,68 +206,15 @@ class RealDataPredictor:
         symbol: str,
         exchange: str = "NSE"
     ) -> Optional[Dict[str, Any]]:
-        """Predict next trading day's price using Hybrid ML/Technical approach."""
-        symbol = symbol.upper()
-        logger.info("predict_next_day", symbol=symbol, exchange=exchange)
-        
-        df = await self._fetch_historical_data(symbol, period="6mo", exchange=exchange)
-        if df.empty:
-            return await self._fallback_prediction(symbol)
-        
-        current_price = float(df['Close'].iloc[-1])
-        indicators = self._calculate_technical_indicators(df)
-        
-        # Attempt ML Ensemble Prediction
-        ml_result = None
-        is_demo = True
-        
-        if self.ensemble:
-            try:
-                loop = asyncio.get_event_loop()
-                ml_result = await loop.run_in_executor(None, lambda: self.ensemble.ensemble_predict(symbol, df))
-                is_demo = ml_result.model_contributions.get("demo") is not None
-            except Exception as e:
-                logger.error("ml_prediction_failed", symbol=symbol, error=str(e))
-        
-        if ml_result and not is_demo:
-            predicted_price = ml_result.predicted_price
-            confidence_score = ml_result.confidence
-            quality = ml_result.quality
-            change_pct = ml_result.change_percent
-            model_contributions = ml_result.model_contributions
-            upper_bound = ml_result.upper_bound
-            lower_bound = ml_result.lower_bound
-        else:
-            predicted_price, quality, confidence_score = self._generate_prediction(current_price, indicators)
-            change_pct = ((predicted_price - current_price) / current_price) * 100
-            model_contributions = {"technical_analysis": 100.0}
-            atr = indicators.get('atr', current_price * 0.02)
-            upper_bound = predicted_price + atr * 1.5
-            lower_bound = predicted_price - atr * 1.5
-            is_demo = True
+        """Historical close projection; refuse to invent data on provider outage."""
+        return await self._predict_stock(symbol, exchange, 1)
 
-        return {
-            "symbol": symbol,
-            "name": f"{symbol} Industries Ltd",
-            "current_price": round(current_price, 2),
-            "predicted_price": round(predicted_price, 2),
-            "change": round(predicted_price - current_price, 2),
-            "change_percent": round(change_pct, 2),
-            "trend": "up" if change_pct >= 0 else "down",
-            "confidence": round(confidence_score, 1),
-            "quality": quality,
-            "is_demo": is_demo,
-            "model_contributions": model_contributions,
-            "signals": {
-                "rsi": "buy" if indicators.get('rsi', 50) < 35 else "sell" if indicators.get('rsi', 50) > 65 else "hold",
-                "macd": "buy" if indicators.get('macd', 0) > indicators.get('macd_signal', 0) else "sell",
-                "sma": "buy" if indicators.get('sma_5', 0) > indicators.get('sma_20', 0) else "sell",
-                "bb": "buy" if current_price < indicators.get('bb_lower', 0) else "sell" if current_price > indicators.get('bb_upper', 0) else "hold"
-            },
-            "forecast": await self._generate_forecast_list(current_price, predicted_price, upper_bound, lower_bound),
-            "prediction_date": (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d"),
-            "last_updated": datetime.utcnow().isoformat() + "Z"
-        }
+    async def _predict_stock(self, symbol: str, exchange: str, horizon: int):
+        frame = await self._fetch_historical_data(symbol, period="6mo", exchange=exchange)
+        try:
+            return forecast_stock(frame, symbol.upper(), datetime.now(ZoneInfo("Asia/Kolkata")).date(), horizon)
+        except (ArithmeticError, ValueError):
+            return None
 
     async def _generate_forecast_list(self, current: float, target: float, upper: float, lower: float) -> List[Dict]:
         forecast = []
@@ -321,7 +232,7 @@ class RealDataPredictor:
         return forecast
 
     async def predict_weekly(self, symbol: str, exchange: str = "NSE") -> Optional[Dict[str, Any]]:
-        return await self.predict_next_day(symbol, exchange)
+        return await self._predict_stock(symbol, exchange, 7)
 
     async def predict_crypto(self, crypto_id: str) -> Optional[Dict[str, Any]]:
         symbol = f"{crypto_id.upper()}-USD"
@@ -373,39 +284,6 @@ class RealDataPredictor:
             "change_percent": round(((predicted_price - current_price) / current_price) * 100, 2),
             "confidence": score,
             "quality": quality,
-            "is_demo": True,
-            "last_updated": datetime.utcnow().isoformat() + "Z"
-        }
-
-    async def _fallback_prediction(self, symbol: str) -> Dict[str, Any]:
-        res = await self._fallback_weekly_prediction(symbol)
-        res["quality"] = "low"
-        res["confidence"] = 40.0
-        res["is_demo"] = True
-        return res
-
-    async def _fallback_weekly_prediction(self, symbol: str) -> Dict[str, Any]:
-        np.random.seed(hash(symbol + "weekly") % 2**32)
-        base_price = 1500 + np.random.random() * 1000
-        predictions = []
-        price = base_price
-        for day in range(1, 8):
-            change = np.random.normal(0.1, 1.0)
-            price = price * (1 + change / 100)
-            predictions.append({
-                "date": (datetime.now() + timedelta(days=day)).strftime("%d %b"),
-                "predicted": round(price, 2),
-                "upper": round(price * 1.02, 2),
-                "lower": round(price * 0.98, 2)
-            })
-        final_price = predictions[-1]["predicted"]
-        return {
-            "symbol": symbol.upper(),
-            "name": f"{symbol} (Simulated)",
-            "current_price": round(base_price, 2),
-            "predicted_price": round(final_price, 2),
-            "change_percent": round(((final_price - base_price) / base_price) * 100, 2),
-            "forecast": predictions,
             "is_demo": True,
             "last_updated": datetime.utcnow().isoformat() + "Z"
         }

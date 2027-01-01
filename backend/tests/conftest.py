@@ -55,3 +55,17 @@ def mock_stock_data():
         "volume": 5000000,
         "market_cap": 1660000000000
     }
+
+
+@pytest.fixture(autouse=True)
+def no_external_socket_in_offline_tests(request, monkeypatch):
+    """Prevent accidental non-loopback network connects in the offline test suite."""
+    if request.node.get_closest_marker("provider_integration"):
+        return
+    import socket
+    original = socket.socket.connect
+    def checked_connect(sock, address):
+        if isinstance(address, tuple) and address[0] not in ("127.0.0.1", "::1", "localhost"):
+            raise AssertionError("External provider connection forbidden in offline tests")
+        return original(sock, address)
+    monkeypatch.setattr(socket.socket, "connect", checked_connect)

@@ -63,18 +63,7 @@ export function usePrediction(symbol: string) {
                 setPrediction(response.data)
             } catch (err) {
                 setError(err instanceof Error ? err.message : 'Failed to fetch prediction')
-                // Return demo prediction
-                const currentPrice = 2500
-                const predictedChange = (Math.random() - 0.4) * 5
-                setPrediction({
-                    symbol,
-                    current_price: currentPrice,
-                    predicted_price: currentPrice * (1 + predictedChange / 100),
-                    change_percent: predictedChange,
-                    confidence: 70 + Math.random() * 20,
-                    horizon: '7d',
-                    model: 'ensemble'
-                })
+                setPrediction(null)
             } finally {
                 setLoading(false)
             }

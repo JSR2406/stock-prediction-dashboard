@@ -7,6 +7,10 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx import AsyncClient
 import asyncio
+import pandas as pd
+from unittest.mock import AsyncMock
+from app.services.real_data_predictor import real_data_predictor
+from app.config import settings
 
 from app.main import app
 
@@ -27,7 +31,7 @@ class TestHealthEndpoints:
         data = response.json()
         assert "name" in data
         assert "version" in data
-        assert data["name"] == "Stock Prediction Dashboard"
+        assert data["name"] == settings.app_name
     
     def test_health_check(self):
         """Test health check endpoint."""
@@ -41,6 +45,7 @@ class TestHealthEndpoints:
 
 # ============== Stock API Tests ==============
 
+@pytest.mark.provider_integration
 class TestStockEndpoints:
     """Test stock-related endpoints."""
     
@@ -75,6 +80,7 @@ class TestStockEndpoints:
 
 # ============== Crypto API Tests ==============
 
+@pytest.mark.provider_integration
 class TestCryptoEndpoints:
     """Test cryptocurrency endpoints."""
     
@@ -97,6 +103,7 @@ class TestCryptoEndpoints:
 
 # ============== Commodities API Tests ==============
 
+@pytest.mark.provider_integration
 class TestCommoditiesEndpoints:
     """Test commodities endpoints."""
     
@@ -118,6 +125,11 @@ class TestCommoditiesEndpoints:
 class TestPredictionEndpoints:
     """Test prediction endpoints."""
     
+    @pytest.fixture(autouse=True)
+    def synthetic_history(self, monkeypatch):
+        history = pd.DataFrame({"Close":[100+i*.25 for i in range(100)]}, index=pd.date_range("2026-06-01",periods=100,freq="B"))
+        monkeypatch.setattr(real_data_predictor, "_fetch_historical_data", AsyncMock(return_value=history))
+
     def test_get_prediction(self):
         """Test getting stock prediction (next-day)."""
         response = client.get("/api/v1/predictions/RELIANCE")
@@ -127,6 +139,9 @@ class TestPredictionEndpoints:
         assert "data" in data
         # API returns predicted_price for single prediction
         assert "predicted_price" in data["data"]
+        assert data["data"]["horizon_bars"] == 1
+        assert len(data["data"]["forecast"]) == 1
+        assert data["data"]["confidence"] is None
     
     def test_get_weekly_prediction(self):
         """Test getting weekly stock prediction."""
@@ -136,6 +151,21 @@ class TestPredictionEndpoints:
         assert data["success"] is True
         assert "data" in data
     
+    def test_provider_outage(self, monkeypatch):
+        monkeypatch.setattr(real_data_predictor,"_fetch_historical_data",AsyncMock(return_value=pd.DataFrame()))
+        for path in ("/api/v1/predictions/UNAVAILABLE", "/api/v1/predictions/UNAVAILABLE/weekly", "/api/v1/predictions/UNAVAILABLE/accuracy"):
+            response=client.get(path)
+            assert response.status_code==503
+            assert response.json()["detail"]["code"]=="HISTORY_UNAVAILABLE"
+        batch=client.post("/api/v1/predictions/batch",json={"symbols":["UNAVAILABLE"]})
+        assert batch.status_code==200
+        assert batch.json()["data"]["predictions"][0]["code"]=="HISTORY_UNAVAILABLE"
+
+    def test_accuracy_reports_walk_forward(self):
+        response=client.get("/api/v1/predictions/TEST/accuracy")
+        assert response.status_code==200
+        assert len(response.json()["data"]["validation"]["metrics"])==7
+
     def test_prediction_invalid_symbol(self):
         """Test prediction with empty/invalid path."""
         # Empty symbol should return 404 or 422
@@ -150,6 +180,7 @@ class TestPredictionEndpoints:
 
 # ============== Analysis API Tests ==============
 
+@pytest.mark.provider_integration
 class TestAnalysisEndpoints:
     """Test technical analysis endpoints."""
     
@@ -205,11 +236,11 @@ class TestErrorHandling:
     def test_validation_error(self):
         """Test validation error response."""
         response = client.post(
-            "/api/v1/predictions",
+            "/api/v1/predictions/batch",
             json={}  # Missing required fields
         )
-        # Should return 422 or handle gracefully
-        assert response.status_code in [200, 422]
+        # Application normalizes validation errors to HTTP 400.
+        assert response.status_code == 400
 
 
 # ============== Rate Limiting Tests ==============
@@ -219,7 +250,7 @@ class TestRateLimiting:
     
     def test_rate_limit_headers(self):
         """Test that rate limit headers are present."""
-        response = client.get("/api/v1/stocks/RELIANCE")
+        response = client.get("/api/v1/health")
         # Rate limit headers should be present
         assert "X-Request-ID" in response.headers
     

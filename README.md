@@ -28,10 +28,10 @@
 - **Financial Datasets API**: Institutional-grade US market data & SEC filings
 
 ### 🤖 **AI-Powered Predictions**
-- **Ensemble ML Models**: LSTM + GRU + XGBoost + Random Forest
-- 7-day price forecasts with confidence intervals
-- Technical indicator analysis (RSI, MACD, Bollinger Bands)
-- Automated signal generation (Buy/Sell/Hold)
+- Active stock forecast endpoints use completed adjusted historical daily closes and a deterministic trailing median return rule.
+- A chronological walk-forward comparison reports per-horizon MAE versus the last-close baseline.
+- Historical error ranges are empirical, not calibrated probabilities. No simulated stock quote or forecast is produced on provider outage.
+- Legacy experimental LSTM/GRU/XGBoost/Random Forest modules and analysis/other asset routes remain separate and unverified; no investment advice or execution.
 
 ### 📈 **Advanced Charting**
 - Interactive candlestick charts
@@ -223,7 +223,7 @@ stock-prediction-dashboard/
 ```bash
 # Backend tests
 cd backend
-pytest tests/ -v --cov=app
+pytest tests/ -v --cov=app  # provider-dependent tests are explicitly excluded by default
 
 # Frontend tests
 cd frontend
@@ -235,6 +235,10 @@ locust -f tests/locustfile.py
 ```
 
 ---
+
+## Forecast release notes
+
+Stock forecast endpoints now expose the last completed adjusted observation date, a conservative age label (stale after four calendar days), 1/7 observed-bar horizons and a fixed 30-origin chronological walk-forward evaluation. The 80th percentile historical error range is descriptive, not a probability interval. No exchange calendar or measured live accuracy/scale is claimed. The crypto, commodity, general quote/technical-analysis and experimental model paths remain outside this verification scope. To run provider integration tests manually when authorised: `pytest -o addopts="" -m provider_integration tests/test_api_endpoints.py`.
 
 ## 📈 Model Training
 
